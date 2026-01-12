@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pac-Man: BALANCED EDITION</title>
+    <style>
+        :root { --blue: #00d4ff; --yellow: #ffff00; }
+        body { background: #000; color: white; font-family: sans-serif; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; overflow: hidden; touch-action: none; }
+        .stats { display: flex; width: 340px; justify-content: space-between; padding: 10px; font-weight: bold; font-size: 16px; }
+        canvas { border: 2px solid #333; background: #000; border-radius: 8px; }
+        .shop-btn { background: var(--blue); border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-weight: bold; color: #000; }
+        .overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.95); z-index: 1000; align-items: center; justify-content: center; flex-direction: column; }
+        .window { background: #111; border: 2px solid #444; padding: 20px; border-radius: 12px; width: 85%; max-width: 350px; text-align: center; }
+        .skin-grid { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 15px 0; max-height: 45vh; overflow-y: auto; }
+        .skin-card { background: #1a1a1a; border: 1px solid #333; padding: 10px; border-radius: 8px; display: flex; align-items: center; cursor: pointer; }
+        .skin-card.active { border-color: var(--yellow); box-shadow: 0 0 10px rgba(255,255,0,0.2); }
+        .skin-preview { width: 32px; height: 32px; border-radius: 50%; margin-right: 12px; overflow: hidden; flex-shrink: 0; }
+        .anim-rb { width:100%; height:100%; animation: rb 2s infinite linear; }
+        .anim-vd { width:100%; height:100%; background: #000; border: 2px solid #fff; box-sizing: border-box; animation: ps 1s infinite alternate; }
+        .anim-gd { width:100%; height:100%; background: #fff; animation: fl 0.15s infinite; }
+        @keyframes rb { 0% { background: red; } 33% { background: lime; } 66% { background: blue; } 100% { background: red; } }
+        @keyframes ps { from { transform: scale(0.6); } to { transform: scale(1); } }
+        @keyframes fl { 0% { opacity: 1; } 50% { opacity: 0.3; } }
+    </style>
+</head>
+<body>
+
+    <div class="stats">
+        <div>SCORE: <span id="score">0</span></div>
+        <div style="color:var(--yellow)">🪙 <span id="coins">0</span></div>
+        <button class="shop-btn" onclick="openShop()">STORE</button>
+    </div>
+    
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="status-overlay" class="overlay">
+        <h1 id="status-msg" style="font-size: 32px; margin-bottom: 20px;"></h1>
+        <button onclick="location.reload()" style="padding: 12px 30px; font-weight: bold; border-radius: 8px; cursor: pointer;">RETRY</button>
+    </div>
+
+    <div id="shop-overlay" class="overlay">
+        <div class="window">
+            <h2 style="color: var(--blue); margin-top:0;">SKINS</h2>
+            <div class="skin-grid" id="skin-list"></div>
+            <div style="display:flex; gap:8px;">
+                <input type="text" id="promo-input" style="flex:1; background:#000; border:1px solid #333; color:white; padding:8px;" placeholder="PROMO">
+                <button class="shop-btn" onclick="applyPromo()">OK</button>
+            </div>
+            <button onclick="closeOverlay()" style="margin-top:10px; background:none; border:none; color:#555; cursor:pointer">CLOSE</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const TILE = 18; const COLUMNS = 19, ROWS = 21;
+        canvas.width = COLUMNS * TILE; canvas.height = ROWS * TILE;
+
+        let score = 0, coins = parseInt(localStorage.getItem('f_c')) || 0, isPaused = false;
+        let ownedSkins = JSON.parse(localStorage.getItem('f_o')) || ['#ffff00'];
+        let activeSkin = localStorage.getItem('f_a') || '#ffff00';
+        let dotsRemaining = 0;
+
+        const maze = [
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1],
+            [1,0,1,1,0,1,1,1,0,1,0,1,1,1,0,1,1,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,1,1,0,1,0,1,1,1,1,1,0,1,0,1,1,0,1],
+            [1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,1],
+            [1,1,1,1,0,1,1,1,0,1,0,1,1,1,0,1,1,1,1],
+            [1,2,2,1,0,1,0,0,0,0,0,0,0,1,0,1,2,2,1],
+            [1,1,1,1,0,1,0,1,1,2,1,1,0,1,0,1,1,1,1],
+            [0,0,0,0,0,0,0,1,2,2,2,1,0,0,0,0,0,0,0],
+            [1,1,1,1,0,1,0,1,1,1,1,1,0,1,0,1,1,1,1],
+            [1,2,2,1,0,1,0,0,0,0,0,0,0,1,0,1,2,2,1],
+            [1,1,1,1,0,1,0,1,1,1,1,1,0,1,0,1,1,1,1],
+            [1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1],
+            [1,0,1,1,0,1,1,1,0,1,0,1,1,1,0,1,1,0,1],
+            [1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1],
+            [1,1,0,1,0,1,0,1,1,1,1,1,0,1,0,1,0,1,1],
+            [1,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,1],
+            [1,0,1,1,1,1,1,1,0,1,0,1,1,1,1,1,1,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+        ];
+        
+        let curMaze = JSON.parse(JSON.stringify(maze));
+        curMaze.forEach(r => r.forEach(c => { if(c === 0) dotsRemaining++; }));
+
+        class Actor {
+            constructor(x, y, s, c, type, id) {
+                this.x = x * TILE; this.y = y * TILE; this.speed = s; this.color = c;
+                this.type = type; this.id = id; this.dir = 0; this.nextDir = 0;
+            }
+            update() {
+                // Пакман движется ровно (скорость 2), призрак (1.5) синхронизируется на целых числах
+                if (Math.floor(this.x) % TILE === 0 && Math.floor(this.y) % TILE === 0) {
+                    if (this.type === 'g') this.ghostAI();
+                    else if (this.canMove(this.nextDir)) this.dir = this.nextDir;
+                    
+                    if (!this.canMove(this.dir)) return;
+                    
+                    let tx = Math.floor(this.x / TILE), ty = Math.floor(this.y / TILE);
+                    if (this.type === 'pac' && curMaze[ty][tx] === 0) {
+                        curMaze[ty][tx] = 3; score += 10; coins++; dotsRemaining--;
+                        if(dotsRemaining <= 0) endGame("VICTORY!", "#0f0");
+                    }
+                }
+                this.x += (this.dir === 0 ? 1 : this.dir === 1 ? -1 : 0) * this.speed;
+                this.y += (this.dir === 2 ? 1 : this.dir === 3 ? -1 : 0) * this.speed;
+                if (this.x < 0) this.x = (COLUMNS-1)*TILE; if (this.x > (COLUMNS-1)*TILE) this.x = 0;
+            }
+            canMove(d) {
+                let tx = Math.round(this.x/TILE), ty = Math.round(this.y/TILE);
+                if (d === 0) tx++; if (d === 1) tx--; if (d === 2) ty++; if (d === 3) ty--;
+                if (tx < 0 || tx >= COLUMNS) return true;
+                return maze[ty] && maze[ty][tx] !== 1;
+            }
+            ghostAI() {
+                let moves = [0, 1, 2, 3].filter(d => this.canMove(d));
+                let rev = this.dir === 0 ? 1 : this.dir === 1 ? 0 : this.dir === 2 ? 3 : 2;
+                if (moves.length > 1) moves = moves.filter(d => d !== rev);
+                moves.sort((a, b) => {
+                    let d1 = Math.hypot(this.x + (a === 0 ? TILE : a === 1 ? -TILE : 0) - pacman.x, this.y + (a === 2 ? TILE : a === 3 ? -TILE : 0) - pacman.y);
+                    let d2 = Math.hypot(this.x + (b === 0 ? TILE : b === 1 ? -TILE : 0) - pacman.x, this.y + (b === 2 ? TILE : b === 3 ? -TILE : 0) - pacman.y);
+                    return d1 - d2 + (Math.sin(this.id + score/15) * 25);
+                });
+                this.dir = moves[0];
+            }
+        }
+
+        function endGame(m, c) { isPaused = true; document.getElementById('status-overlay').style.display = 'flex'; document.getElementById('status-msg').innerText = m; document.getElementById('status-msg').style.color = c; }
+
+        let pacman = new Actor(9, 15, 2, activeSkin, 'pac', 0);
+        const ghosts = [
+            new Actor(8, 9, 1.5, '#ff0000', 'g', 1), new Actor(10, 9, 1.5, '#ffb8ff', 'g', 2),
+            new Actor(9, 8, 1.5, '#00ffff', 'g', 3), new Actor(9, 10, 1.5, '#ffb852', 'g', 4)
+        ];
+
+        function drawActor(a) {
+            let t = Date.now(), x = a.x + TILE/2, y = a.y + TILE/2, col = a.color;
+            if (a.type === 'pac') {
+                if (col === 'rainbow') col = `hsl(${t/2%360},100%,50%)`;
+                if (col === 'void') col = (t%600<300)?'#fff':'#111';
+                if (col === 'god_sas') col = `hsl(${t%360},100%,80%)`;
+                ctx.fillStyle = col; ctx.beginPath();
+                let rot = [0, Math.PI, Math.PI/2, -Math.PI/2][a.dir];
+                ctx.moveTo(x,y); ctx.arc(x,y,TILE/2-1.5, rot+0.4, rot+2*Math.PI-0.4); ctx.fill();
+            } else {
+                ctx.fillStyle = col; ctx.beginPath();
+                ctx.arc(x, y-1, TILE/2-1.5, Math.PI, 0); ctx.fillRect(a.x+2, y-1, TILE-4, TILE/2-1.5); ctx.fill();
+                let ex = a.dir===0?2:a.dir===1?-2:0, ey = a.dir===2?2:a.dir===3?-2:0;
+                ctx.fillStyle="white"; ctx.beginPath(); ctx.arc(x-3+ex, y-4+ey, 2.5, 0, 7); ctx.arc(x+3+ex, y-4+ey, 2.5, 0, 7); ctx.fill();
+                ctx.fillStyle="blue"; ctx.beginPath(); ctx.arc(x-3+ex*1.5, y-4+ey*1.5, 1.2, 0, 7); ctx.arc(x+3+ex*1.5, y-4+ey*1.5, 1.2, 0, 7); ctx.fill();
+            }
+        }
+
+        function loop() {
+            if(!isPaused) {
+                pacman.update();
+                ghosts.forEach(g => {
+                    g.update();
+                    if(Math.abs(pacman.x - g.x) < 12 && Math.abs(pacman.y - g.y) < 12) endGame("GAME OVER", "#f00");
+                });
+            }
+            ctx.fillStyle = "#000"; ctx.fillRect(0,0,canvas.width, canvas.height);
+            ctx.save();
+            ctx.beginPath(); ctx.arc(pacman.x+TILE/2, pacman.y+TILE/2, 95, 0, 7); ctx.clip();
+            for(let y=0; y<ROWS; y++) for(let x=0; x<COLUMNS; x++) {
+                if(maze[y][x]===1) { ctx.fillStyle="#002255"; ctx.fillRect(x*TILE+1, y*TILE+1, TILE-2, TILE-2); }
+                else if(curMaze[y][x]===0) { ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(x*TILE+TILE/2, y*TILE+TILE/2, 1, 0, 7); ctx.fill(); }
+            }
+            ghosts.forEach(g => drawActor(g));
+            ctx.restore();
+            drawActor(pacman);
+            document.getElementById('score').innerText = score; document.getElementById('coins').innerText = coins;
+            requestAnimationFrame(loop);
+        }
+
+        const skinsArr = [
+            {n:'HUMAN', c:'#ffff00', p:0}, {n:'NEON', c:'#00f2ff', p:500}, {n:'BLOOD', c:'#f00', p:1000},
+            {n:'LIME', c:'#0f0', p:2000}, {n:'PURPLE', c:'#a0f', p:5000}, {n:'RAINBOW', c:'rainbow', p:10000},
+            {n:'VOID', c:'void', p:50000}, {n:'GOD SAS', c:'god_sas', p:999999}
+        ];
+
+        function renderSkins() {
+            const list = document.getElementById('skin-list'); list.innerHTML = '';
+            skinsArr.forEach(s => {
+                let pre = `<div style="width:100%; height:100%; background:${s.c}"></div>`;
+                if(s.c==='rainbow') pre = `<div class="anim-rb"></div>`;
+                if(s.c==='void') pre = `<div class="anim-vd"></div>`;
+                if(s.c==='god_sas') pre = `<div class="anim-gd"></div>`;
+                list.innerHTML += `<div class="skin-card ${pacman.color===s.c?'active':''}" onclick="buySkin('${s.c}', ${s.p})">
+                    <div class="skin-preview">${pre}</div>
+                    <div style="flex:1; text-align:left; font-size:12px"><b>${s.n}</b></div>
+                    <div style="font-size:10px">${ownedSkins.includes(s.c)?'READY':'🪙'+s.p}</div>
+                </div>`;
+            });
+        }
+        window.buySkin = (c,p) => { if(ownedSkins.includes(c)) { pacman.color=c; localStorage.setItem('f_a',c); } else if(coins >= p) { coins-=p; ownedSkins.push(c); pacman.color=c; save(); } renderSkins(); };
+        window.applyPromo = () => { if(document.getElementById('promo-input').value.toUpperCase()==='SAS'){ coins=999999; save(); renderSkins(); } };
+        function save() { localStorage.setItem('f_c',coins); localStorage.setItem('f_o',JSON.stringify(ownedSkins)); }
+        function openShop() { isPaused = true; document.getElementById('shop-overlay').style.display = 'flex'; renderSkins(); }
+        function closeOverlay() { isPaused = false; document.getElementById('shop-overlay').style.display = 'none'; }
+        
+        let sx, sy;
+        window.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; });
+        window.addEventListener('touchmove', e => {
+            if(!sx || !sy) return;
+            let dx = e.touches[0].clientX - sx, dy = e.touches[0].clientY - sy;
+            if(Math.abs(dx)>15 || Math.abs(dy)>15) {
+                if(Math.abs(dx)>Math.abs(dy)) pacman.nextDir = dx>0?0:1; else pacman.nextDir = dy>0?2:3;
+                sx = sy = null;
+            }
+        });
+        loop();
+    </script>
+</body>
+</html>
